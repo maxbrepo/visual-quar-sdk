@@ -1,3 +1,0 @@
-import math;
-int result = math.add(20, 22);
-print(result);

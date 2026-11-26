@@ -1,2 +1,0 @@
-string quote = "Quar \"text\"";
-print(quote);

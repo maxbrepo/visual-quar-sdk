@@ -1,3 +1,0 @@
-record Point { i32 x; i32 y; }
-Point p = {10, 20};
-print(p.y);

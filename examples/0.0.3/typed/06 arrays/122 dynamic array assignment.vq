@@ -1,3 +1,0 @@
-i32 values[] = {5, 10, 15};
-values[1] = 42;
-print(values[1]);

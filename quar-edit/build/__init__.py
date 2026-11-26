@@ -1,1 +1,0 @@
-"""Quar Edit subsystem."""

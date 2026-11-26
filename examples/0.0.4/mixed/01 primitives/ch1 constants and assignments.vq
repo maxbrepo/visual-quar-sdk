@@ -1,4 +1,0 @@
-int count = 2;
-const increment = 3;
-count = count + increment;
-print(count);

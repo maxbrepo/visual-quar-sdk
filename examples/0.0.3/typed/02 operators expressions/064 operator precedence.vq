@@ -1,4 +1,0 @@
-i32 value = 2 + 3 * 4;
-bool check = 2 + 3 * 4 == 14 and true;
-print(value);
-print(check);

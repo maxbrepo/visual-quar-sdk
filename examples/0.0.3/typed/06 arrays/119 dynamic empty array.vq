@@ -1,2 +1,0 @@
-i32 values[];
-print(values.length);

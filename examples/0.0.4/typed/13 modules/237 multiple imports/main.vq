@@ -1,3 +1,0 @@
-import add;
-import multiply;
-print(add.sum(20, multiply.product(2, 11)));

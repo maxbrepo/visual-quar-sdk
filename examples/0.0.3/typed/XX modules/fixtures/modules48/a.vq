@@ -1,5 +1,0 @@
-import modules48.b;
-
-void show() {
-    print(48);
-}

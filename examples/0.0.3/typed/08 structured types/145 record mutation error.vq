@@ -1,3 +1,0 @@
-record Point { i32 x; }
-Point p = {10};
-p.x = 20;

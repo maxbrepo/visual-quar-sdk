@@ -1,2 +1,0 @@
-string text = "caffè";
-print(text[4]);

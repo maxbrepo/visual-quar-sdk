@@ -1,3 +1,0 @@
-i64 large = 1000;
-i32 small = large;
-print(small);

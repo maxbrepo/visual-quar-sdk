@@ -1,1 +1,0 @@
-print(Console.arg(0));

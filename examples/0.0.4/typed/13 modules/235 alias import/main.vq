@@ -1,2 +1,0 @@
-import math as m;
-print(m.multiply(6, 7));

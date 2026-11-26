@@ -1,6 +1,0 @@
-value = 10;
-if (true) {
-    value = 20;
-    print(value);
-}
-print(value);

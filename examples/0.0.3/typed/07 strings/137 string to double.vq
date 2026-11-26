@@ -1,3 +1,0 @@
-string text = "3.5";
-double value = to_double(text);
-print(value);

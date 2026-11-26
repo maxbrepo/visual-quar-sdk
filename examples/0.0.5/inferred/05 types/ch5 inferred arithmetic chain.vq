@@ -1,4 +1,0 @@
-first = 11;
-second = first + 4;
-third = second + first;
-print(third);

@@ -1,2 +1,0 @@
-i32 value = 17 % 5;
-print(value);

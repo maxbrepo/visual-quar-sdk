@@ -1,2 +1,0 @@
-i32 values[3] = {10, 20, 30};
-print(values[2]);

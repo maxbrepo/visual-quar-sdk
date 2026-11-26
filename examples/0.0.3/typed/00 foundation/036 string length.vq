@@ -1,3 +1,0 @@
-string name = "Quar";
-int size = name.length;
-print(size);

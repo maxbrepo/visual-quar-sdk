@@ -1,2 +1,0 @@
-string value = input(123);
-print(value);

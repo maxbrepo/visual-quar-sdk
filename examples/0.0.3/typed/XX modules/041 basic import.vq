@@ -1,3 +1,0 @@
-import modules41.helper;
-
-modules41.helper.show();
