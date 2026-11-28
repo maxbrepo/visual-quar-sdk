@@ -1,4 +1,4 @@
-"""QIR-19: flat SSA representation of i32-only structure fields."""
+"""QIR-19: flat SSA representation of typed structure fields."""
 import unittest
 from frontend.quar.ast_nodes import (StructDefinition, TypeField, ObjectDeclaration,
     MemberAccess, MemberAssignment, Integer, FunctionCall, BinaryOperation,
@@ -41,9 +41,9 @@ class QIR19StructFields(unittest.TestCase):
                                ObjectDeclaration('S', 's', [Integer(0)]),
                                FunctionCall('print', [MemberAccess('s', 'missing')])])
 
-    def test_non_i32_field_rejected(self):
+    def test_unsupported_field_rejected(self):
         with self.assertRaises(QIRProgramLoweringError):
-            lower_ast_program([StructDefinition('S', [TypeField('f64', 'x')])])
+            lower_ast_program([StructDefinition('S', [TypeField('cstring', 'x')])])
 
 
 if __name__ == '__main__':

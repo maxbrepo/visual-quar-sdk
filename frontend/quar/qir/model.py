@@ -34,7 +34,7 @@ class QInstruction:
     opcode: str
     operands: tuple[QValue, ...] = ()
     result: QValue | None = None
-    immediate: int | str | bool | None = None
+    immediate: int | float | str | bool | None = None
     metadata: QMetadata | None = None
 
 @dataclass(frozen=True)

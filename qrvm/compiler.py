@@ -180,6 +180,8 @@ class QRVMCompiler:
         previous_presence = self._optional_presence
         previous_absence = self._conditional_absence
         previous_types = self._declared_types
+        previous_return_type = getattr(self, "_current_return_type", None)
+        self._current_return_type = function.return_type
         self._optional_variables = set()
         self._optional_presence = {}
         self._conditional_absence = set()
@@ -199,12 +201,14 @@ class QRVMCompiler:
         self._optional_presence = previous_presence
         self._conditional_absence = previous_absence
         self._declared_types = previous_types
+        self._current_return_type = previous_return_type
         return {
             "parameters": [
                 parameter.name
                 for parameter in function.parameters
             ],
             "return_type": function.return_type,
+            "parameter_types": [parameter.var_type for parameter in function.parameters],
             "instructions": instructions,
         }
         # Return compiled function body
@@ -409,6 +413,10 @@ class QRVMCompiler:
                     self._optional_presence[statement.name] = self._optional_presence.get(statement.value.name)
                 else:
                     self._optional_presence[statement.name] = True
+            if isinstance(declared_type, str):
+                from frontend.quar.numeric_types import canonical_numeric_type, is_integer_type
+                if is_integer_type(declared_type):
+                    instructions.append((OpCode.CHECK_INTEGER_RANGE, canonical_numeric_type(declared_type)))
             instructions.append((OpCode.STORE, statement.name))
             return instructions
             # Store declared variable value
@@ -431,6 +439,10 @@ class QRVMCompiler:
                     self._optional_presence[statement.name] = self._optional_presence.get(statement.value.name)
                 else:
                     self._optional_presence[statement.name] = True
+            from frontend.quar.numeric_types import canonical_numeric_type, is_integer_type
+            target_type = self._declared_types.get(statement.name)
+            if isinstance(target_type, str) and is_integer_type(target_type):
+                instructions.append((OpCode.CHECK_INTEGER_RANGE, canonical_numeric_type(target_type)))
             instructions.append(
                 (OpCode.STORE, statement.name)
             )
@@ -457,6 +469,11 @@ class QRVMCompiler:
                 instructions.extend(
                     self.compile_expression(statement.value)
                 )
+            if statement.value is not None:
+                from frontend.quar.numeric_types import canonical_numeric_type, is_integer_type
+                return_type = getattr(self, "_current_return_type", None)
+                if isinstance(return_type, str) and is_integer_type(return_type):
+                    instructions.append((OpCode.CHECK_INTEGER_RANGE, canonical_numeric_type(return_type)))
             instructions.append(
                 (OpCode.RETURN, statement.value is not None)
             )
@@ -761,6 +778,32 @@ class QRVMCompiler:
         if isinstance(expression, BinaryOperation):
             if expression.operator in {"and", "or", "==", "!=", "<", "<=", ">", ">="}:
                 return "bool"
+            if expression.operator in {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"}:
+                return self._integer_binary_result_type(expression)
+        return None
+
+    def _integer_binary_result_type(self, expression):
+        """Infer a checked result type only when the AST proves it unambiguously.
+
+        Integer literals are untyped here: one declared integer operand can
+        establish their context. Two different declared integer types cannot.
+        """
+        from frontend.quar.numeric_types import canonical_numeric_type, is_integer_type
+
+        left = None if isinstance(expression.left, Integer) else self._known_expression_type(expression.left)
+        right = None if isinstance(expression.right, Integer) else self._known_expression_type(expression.right)
+        left = canonical_numeric_type(left) if left is not None else None
+        right = canonical_numeric_type(right) if right is not None else None
+        if left is not None and not is_integer_type(left):
+            return None
+        if right is not None and not is_integer_type(right):
+            return None
+        if left is not None and right is not None:
+            return left if left == right else None
+        if left is not None and isinstance(expression.right, Integer):
+            return left
+        if right is not None and isinstance(expression.left, Integer) and expression.operator not in {"<<", ">>"}:
+            return right
         return None
 
     def _require_boolean_condition(self, expression):
@@ -1196,10 +1239,13 @@ class QRVMCompiler:
                     f"'{expression.operator}'"
                 )
 
+            result_type = None
+            if expression.operator in {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"}:
+                result_type = self._integer_binary_result_type(expression)
             instructions.append(
                 (
                     operators[expression.operator],
-                    None,
+                    result_type,
                 )
             )
             return instructions

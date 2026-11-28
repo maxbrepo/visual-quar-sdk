@@ -1,7 +1,10 @@
 import sys
+import math
+import struct
 import os
 from pathlib import Path
 import shutil
+import time
 
 from typing import Any
 
@@ -62,7 +65,10 @@ class FunctionValue:
 
 
 class QRVM:
-    def __init__(self, args=None, environ=None) -> None:
+    def __init__(self, args=None, environ=None, *, max_call_depth: int | None = None) -> None:
+        if max_call_depth is not None and (type(max_call_depth) is not int or max_call_depth < 1):
+            raise ValueError("max_call_depth must be a positive integer or None.")
+        self.max_call_depth = max_call_depth
         # CLI arguments exclude the executable/source path.
         self.console_args = list(args) if args is not None else []
         self.console_environ = dict(environ) if environ is not None else dict(os.environ)
@@ -174,6 +180,51 @@ class QRVM:
             hook(make_event(phase, index, opcode, self.call_frames,
                             len(self.stack), error))
 
+    @staticmethod
+    def _float_arithmetic(left, right, kind, opcode):
+        """Execute a typed floating operation and round to its declared width."""
+        if type(left) is not float or type(right) is not float:
+            raise RuntimeError(f"Typed {kind} arithmetic requires floating operands")
+        if opcode == OpCode.ADD:
+            result = left + right
+        elif opcode == OpCode.SUB:
+            result = left - right
+        elif opcode == OpCode.MUL:
+            result = left * right
+        else:
+            if right == 0:
+                raise RuntimeError("Division by zero")
+            result = left / right
+        try:
+            if kind == "f32":
+                result = struct.unpack("!f", struct.pack("!f", result))[0]
+        except OverflowError as exc:
+            raise RuntimeError(f"Floating overflow for {kind}") from exc
+        if not math.isfinite(result):
+            raise RuntimeError(f"Floating overflow for {kind}")
+        return result
+
+    @staticmethod
+    def _checked_integer_result(value, type_name):
+        """Return an integer result only when it fits the explicit QIR type."""
+        from frontend.quar.numeric_types import integer_range
+        if type(value) is not int:
+            raise RuntimeError(f"Typed {type_name} arithmetic requires integer operands")
+        try:
+            low, high = integer_range(type_name)
+        except (KeyError, ValueError) as exc:
+            raise RuntimeError(f"Unsupported typed integer: {type_name}") from exc
+        if not low <= value <= high:
+            raise RuntimeError(f"Integer overflow for {type_name}: {value}")
+        return value
+
+    def _check_function_arguments(self, function, arguments):
+        """Check declared integer parameter bounds without coercing values."""
+        from frontend.quar.numeric_types import is_integer_type, canonical_numeric_type
+        for declared_type, value in zip(function.get("parameter_types", ()), arguments):
+            if isinstance(declared_type, str) and is_integer_type(declared_type):
+                self._checked_integer_result(value, canonical_numeric_type(declared_type))
+
     def run(self, program) -> None:
         self.stack.clear()
         self.heap.reset()
@@ -211,6 +262,10 @@ class QRVM:
         """
         if frame_name is None:
             frame_name = "<scope>" if scoped else "<execute>"
+        if self.max_call_depth is not None and len(self.call_frames) >= self.max_call_depth:
+            raise RuntimeError(
+                f"QRVM call depth limit ({self.max_call_depth}) exceeded while entering '{frame_name}'."
+            )
         frame = CallFrame(frame_name, variables, len(self.stack), scoped)
         self.call_frames.append(frame)
         try:
@@ -294,6 +349,28 @@ class QRVM:
                     self.stack.append(
                         variables[operand]
                     )
+
+                elif opcode in (OpCode.MONOTONIC_NS, OpCode.MONOTONIC_SECONDS, OpCode.SLEEP_MS):
+                    if operand is not None:
+                        raise RuntimeError(f"{opcode.name} takes no immediate operand.")
+                    if opcode == OpCode.MONOTONIC_NS:
+                        self.stack.append(self._checked_integer_result(time.monotonic_ns(), "u64"))
+                    elif opcode == OpCode.MONOTONIC_SECONDS:
+                        seconds = time.monotonic()
+                        if type(seconds) is not float or not math.isfinite(seconds):
+                            raise RuntimeError("MONOTONIC_SECONDS requires a finite f64 clock value.")
+                        self.stack.append(seconds)
+                    else:
+                        if not self.stack:
+                            raise RuntimeError("SLEEP_MS requires a stack value.")
+                        milliseconds = self._checked_integer_result(self.stack[-1], "u32")
+                        self.stack.pop()
+                        time.sleep(milliseconds / 1000.0)
+
+                elif opcode == OpCode.CHECK_INTEGER_RANGE:
+                    if not self.stack:
+                        raise RuntimeError("CHECK_INTEGER_RANGE requires a stack value.")
+                    self._checked_integer_result(self.stack[-1], operand)
 
                 elif opcode == OpCode.STORE:
                     if not isinstance(operand, str):
@@ -780,21 +857,42 @@ class QRVM:
                 elif opcode == OpCode.ADD:
                     right = self.stack.pop()
                     left = self.stack.pop()
-                    self.stack.append(left + right)
+                    if operand in ("f32", "f64"):
+                        self.stack.append(self._float_arithmetic(left, right, operand, opcode))
+                        continue
+                    if operand is not None and (type(left) is not int or type(right) is not int):
+                        raise RuntimeError(f"Typed {operand} arithmetic requires integer operands")
+                    result = left + right
+                    self.stack.append(self._checked_integer_result(result, operand) if operand is not None else result)
 
                 elif opcode == OpCode.SUB:
                     right = self.stack.pop()
                     left = self.stack.pop()
-                    self.stack.append(left - right)
+                    if operand in ("f32", "f64"):
+                        self.stack.append(self._float_arithmetic(left, right, operand, opcode))
+                        continue
+                    if operand is not None and (type(left) is not int or type(right) is not int):
+                        raise RuntimeError(f"Typed {operand} arithmetic requires integer operands")
+                    result = left - right
+                    self.stack.append(self._checked_integer_result(result, operand) if operand is not None else result)
 
                 elif opcode == OpCode.MUL:
                     right = self.stack.pop()
                     left = self.stack.pop()
-                    self.stack.append(left * right)
+                    if operand in ("f32", "f64"):
+                        self.stack.append(self._float_arithmetic(left, right, operand, opcode))
+                        continue
+                    if operand is not None and (type(left) is not int or type(right) is not int):
+                        raise RuntimeError(f"Typed {operand} arithmetic requires integer operands")
+                    result = left * right
+                    self.stack.append(self._checked_integer_result(result, operand) if operand is not None else result)
 
                 elif opcode == OpCode.DIV:
                     right = self.stack.pop()
                     left = self.stack.pop()
+                    if operand in ("f32", "f64"):
+                        self.stack.append(self._float_arithmetic(left, right, operand, opcode))
+                        continue
                     if right == 0:
                         raise RuntimeError("Division by zero")
                     if (
@@ -804,8 +902,11 @@ class QRVM:
                         and not isinstance(right, bool)
                     ):
                         quotient = abs(left) // abs(right)
-                        self.stack.append(-quotient if (left < 0) != (right < 0) else quotient)
+                        result = -quotient if (left < 0) != (right < 0) else quotient
+                        self.stack.append(self._checked_integer_result(result, operand) if operand is not None else result)
                     else:
+                        if operand is not None:
+                            raise RuntimeError(f"Typed {operand} arithmetic requires integer operands")
                         self.stack.append(left / right)
 
                 elif opcode == OpCode.MOD:
@@ -820,38 +921,68 @@ class QRVM:
                         and not isinstance(right, bool)
                     ):
                         remainder = abs(left) % abs(right)
-                        self.stack.append(-remainder if left < 0 else remainder)
+                        result = -remainder if left < 0 else remainder
+                        self.stack.append(self._checked_integer_result(result, operand) if operand is not None else result)
                     else:
+                        if operand is not None:
+                            raise RuntimeError(f"Typed {operand} arithmetic requires integer operands")
                         self.stack.append(left % right)
 
                 elif opcode == OpCode.BIT_AND:
                     right = self.stack.pop()
                     left = self.stack.pop()
-                    self.stack.append(left & right)
+                    if operand is not None and (type(left) is not int or type(right) is not int):
+                        raise RuntimeError(f"Typed {operand} arithmetic requires integer operands")
+                    result = left & right
+                    self.stack.append(self._checked_integer_result(result, operand) if operand is not None else result)
 
                 elif opcode == OpCode.BIT_OR:
                     right = self.stack.pop()
                     left = self.stack.pop()
-                    self.stack.append(left | right)
+                    if operand is not None and (type(left) is not int or type(right) is not int):
+                        raise RuntimeError(f"Typed {operand} arithmetic requires integer operands")
+                    result = left | right
+                    self.stack.append(self._checked_integer_result(result, operand) if operand is not None else result)
 
                 elif opcode == OpCode.BIT_XOR:
                     right = self.stack.pop()
                     left = self.stack.pop()
-                    self.stack.append(left ^ right)
+                    if operand is not None and (type(left) is not int or type(right) is not int):
+                        raise RuntimeError(f"Typed {operand} arithmetic requires integer operands")
+                    result = left ^ right
+                    self.stack.append(self._checked_integer_result(result, operand) if operand is not None else result)
 
                 elif opcode == OpCode.SHIFT_LEFT:
                     right = self.stack.pop()
                     left = self.stack.pop()
+                    if operand is not None:
+                        if type(left) is not int or type(right) is not int:
+                            raise RuntimeError(f"Typed {operand} shift requires integer operands")
+                        from frontend.quar.numeric_types import INTEGER_BITS
+                        if operand not in INTEGER_BITS:
+                            raise RuntimeError(f"Unsupported typed integer: {operand}")
+                        if right >= INTEGER_BITS[operand][0]:
+                            raise RuntimeError(f"Shift count out of range for {operand}: {right}")
                     if right < 0:
                         raise RuntimeError("Negative shift count")
-                    self.stack.append(left << right)
+                    result = left << right
+                    self.stack.append(self._checked_integer_result(result, operand) if operand is not None else result)
 
                 elif opcode == OpCode.SHIFT_RIGHT:
                     right = self.stack.pop()
                     left = self.stack.pop()
+                    if operand is not None:
+                        if type(left) is not int or type(right) is not int:
+                            raise RuntimeError(f"Typed {operand} shift requires integer operands")
+                        from frontend.quar.numeric_types import INTEGER_BITS
+                        if operand not in INTEGER_BITS:
+                            raise RuntimeError(f"Unsupported typed integer: {operand}")
+                        if right >= INTEGER_BITS[operand][0]:
+                            raise RuntimeError(f"Shift count out of range for {operand}: {right}")
                     if right < 0:
                         raise RuntimeError("Negative shift count")
-                    self.stack.append(left >> right)
+                    result = left >> right
+                    self.stack.append(self._checked_integer_result(result, operand) if operand is not None else result)
 
                 elif opcode == OpCode.BIT_NOT:
                     value = self.stack.pop()
@@ -1011,6 +1142,7 @@ class QRVM:
                     parameters = function["parameters"]
                     if len(parameters) != argument_count:
                         raise RuntimeError(f"Function '{reference.name}' argument count mismatch.")
+                    self._check_function_arguments(function, arguments)
                     del self.stack[-argument_count - 1:]
                     result = self.execute(
                         function["instructions"], dict(zip(parameters, arguments)),
@@ -1091,6 +1223,7 @@ class QRVM:
                     ]
                     arguments.reverse()
 
+                    self._check_function_arguments(function, arguments)
                     local_variables = dict(
                         zip(parameters, arguments)
                     )

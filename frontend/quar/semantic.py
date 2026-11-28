@@ -1,5 +1,6 @@
 from .errors import SemanticError
 from .function_types import FunctionSignature
+from .time_intrinsics import TIME_INTRINSICS
 from .scope_symbols import LexicalBindings, DuplicateBindingError
 from .numeric_types import (
     INTEGER_BITS,
@@ -1593,6 +1594,21 @@ class SemanticAnalyzer:
         )
 
     def analyze_function_call(self, call):
+        if call.name in TIME_INTRINSICS and call.name not in self.functions:
+            parameters, result = TIME_INTRINSICS[call.name]
+            if len(call.arguments) != len(parameters):
+                raise SemanticError(
+                    f"Function '{call.name}' expects {len(parameters)} arguments"
+                )
+            for argument, expected in zip(call.arguments, parameters):
+                # Like typed declarations, accept an in-range integer literal
+                # contextually. Variables must carry the exact declared type.
+                if isinstance(argument, Integer) and type(argument.value) is int:
+                    self.validate_integer_literal_range(expected, argument)
+                elif self.resolve_type(self.analyze_expression(argument)) != expected:
+                    raise SemanticError(f"Function '{call.name}' expects '{expected}'")
+            return result
+
         if "." in call.name:
             handle, method = call.name.split(".", 1)
             if self.variables.get(handle) in ("file_handle", "file_handle_binary"):

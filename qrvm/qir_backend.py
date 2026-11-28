@@ -47,7 +47,7 @@ def compile_qir_function(function: QFunction) -> dict:
             if any(value.type.name != "i32" for value in operation.operands):
                 raise QIRQRVMBackendError("Initial adapter requires i32 operands")
             instructions.extend((OpCode.LOAD, value.name) for value in operation.operands)
-            instructions.append((_BINARY[operation.opcode], None))
+            instructions.append((_BINARY[operation.opcode], operation.result.type.name))
         else:
             raise QIRQRVMBackendError(f"Unsupported QIR operation: {operation.opcode}")
         instructions.append((OpCode.STORE, operation.result.name))

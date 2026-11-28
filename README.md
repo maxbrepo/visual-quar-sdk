@@ -1,17 +1,17 @@
-# Quar SDK
+# Visual Quar SDK
 
-**Current development version: 0.0.5-dev — development snapshot, 17 November 2026**
+**Current development version: 0.0.6-dev — 28-11-2026**
 
-Quar SDK is the modular development environment and experimental toolchain for the Quar language ecosystem.
+Visual Quar SDK is the modular development environment and experimental toolchain for the Visual Quar programming language.
 
 Its purpose is to let Visual Quar, Quar Edit, QRVM, native compilation, external programming-language toolchains, source representation, localization, and future development tools evolve as cooperating modules rather than as a single mandatory editor or runtime.
 
-Version 0.0.5-dev continues the experimental Visual Quar toolchain, including typed/inferred/mixed reconciliation, QIR/QRVM alignment, and ABI/FFI development. This is an active development snapshot, not a stable release or a claim of complete feature parity. Historical release information remains in VERSIONS.md.
+Version 0.0.6-dev continues the experimental Visual Quar toolchain, including typed/inferred/mixed reconciliation, QIR/QRVM alignment, and ABI/FFI development. This is an active development snapshot, not a stable release or a claim of complete feature parity. Historical release information remains in VERSIONS.md.
 
 ## Component Versions
 
-- Quar SDK: **0.0.5-dev**
-- Visual Quar: **0.0.5-dev**
+- Visual Quar SDK: **0.0.6-dev**
+- Visual Quar: **0.0.6-dev**
 - Quar Edit: **0.0.2** (last documented component version; verify independently before tagging)
 - Kart: **0.0.1** (initial package-manager version in this development line)
 
@@ -83,7 +83,7 @@ The development tree currently registers 26 Unicode language packs. Their presen
 
 Quar Edit connects programming-language profiles to external compilers, interpreters, runtimes, and build tools. Build, Compile, Run, and Interpret operations can be exposed or disabled according to the selected language and available toolchain.
 
-This provides a common workflow without requiring Quar SDK to contain every supported language implementation.
+This provides a common workflow without requiring Visual Quar SDK to contain every supported language implementation.
 
 ## Quar Edit Programming Profiles
 
@@ -97,7 +97,7 @@ The development tree contains UI/localization resources for the same broad multi
 
 ## Development Status and Boundaries
 
-Quar SDK 0.0.4 remains an early pre-1.0 development version. Syntax, APIs, source profiles, language services, VM behavior, compiler architecture, and editor integration may change.
+Visual Quar SDK 0.0.6-dev remains an early pre-1.0 development version. Syntax, APIs, source profiles, language services, VM behavior, compiler architecture, and editor integration may change.
 
 Experimental features are deliberately allowed when they can be isolated from the stable core. Dynamic arrays and advanced source projection are examples: they can be exercised now while deeper memory-model, native-backend, and linguistic work continues.
 
@@ -111,23 +111,27 @@ Known legacy or deferred regression work is tracked separately from the validate
 
 `SCHEMATICS.md` provides compact diagrams of the SDK, Visual Quar execution paths, Source Projection, and QEdit integration.
 
-Quar SDK, Visual Quar, and Quar Edit use independent component versions. The current release line targets Quar SDK 0.0.4 and Visual Quar 0.0.4. Component versions remain independent; Quar Edit is last documented at 0.0.2 and Kart begins at 0.0.1. Verify component-specific metadata before publication.
+Visual Quar SDK, Visual Quar, and Quar Edit use independent component versions. The current release line targets Visual Quar SDK 0.0.6-dev and Visual Quar 0.0.6-dev. Component versions remain independent; Quar Edit is last documented at 0.0.2 and Kart begins at 0.0.1. Verify component-specific metadata before publication.
 
-## What Changed in the 0.0.4 Development Line
+## What Changed in 0.0.6-dev
 
-- **Two-pass development:** chapters 1–18 were first explored primarily through QRVM; the second pass revisits those chapters to reconcile missing functionality across frontend, IR/QIR, QRVM and the C backend. The second-pass Chapter 1 is validated; chapters 2–18 are not claimed to be reconciled.
-- **Intermediate representations:** IR and subsequent QIR work provide additional compiler paths. Their presence does not imply identical feature coverage across every execution path.
-- **Chapter 1 reconciliation:** lexical name resolution, imported calls versus variant constructors, module-loading integration, IR C emission, runtime panic reporting, and regression filtering were addressed. Ordinary shadowing remains disabled; experimental lexical shadowing is opt-in.
-- **Kart:** local package-management foundations and supporting tests were introduced.
-- **Memory safety and tooling:** experimental memory-safety, diagnostics, and bytecode/runtime work progressed across later chapters, with known limitations retained.
-- **Verification:** the final development-session report recorded 1,392 passing Python tests, zero failures, one expected failure and 419 passing subtests; the project owner subsequently confirmed that tests and examples worked on their PC. These figures describe that tested baseline, not universal QRVM/Quarc equivalence.
+- Expanded QIR/QRVM regression coverage for typed numeric operations, checked casts, control flow, function calls, recursion, phi edges and module contracts.
+- Extended floating-point operations and native ABI/FFI cases, including mixed signatures and struct fields.
+- Added time intrinsics for monotonic clocks and millisecond sleep.
+- QIR migration and native C backend parity remain incomplete; the new tests do not establish universal feature coverage.
 
-The 0.0.4 repository remains private pending a separate public-release review. History-wide secret scanning and credential rotation where needed must be completed before publication. Any credential known to be exposed must be revoked immediately rather than waiting for that milestone.
+## Release Channels
 
+- `experimental`: development snapshots, including 0.0.6-dev.
+- `unstable`: Alpha releases.
+- `testing`: Beta and release candidates.
+- `stable`: stable releases.
+
+See [VERSIONS.md](VERSIONS.md) for historical versions and [SCHEMATICS.md](SCHEMATICS.md) for architecture.
 
 ## License
 
-Quar SDK and the original Visual Quar project code are licensed under the **Apache License, Version 2.0**, unless otherwise indicated. See `LICENSE` for the full terms.
+Visual Quar SDK and the original Visual Quar project code are licensed under the **Apache License, Version 2.0**, unless otherwise indicated. See `LICENSE` for the full terms.
 
 Third-party components retain their respective licenses. See `THIRD_PARTY_LICENSES.md` for the dependency inventory and licensing notes.
 

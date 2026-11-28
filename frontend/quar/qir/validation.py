@@ -110,7 +110,7 @@ def validate_module(module: QModule) -> None:
         validate_function(function)
     # Native symbols have an explicit ABI contract and cannot shadow QIR functions.
     native = {}
-    supported = {"i32", "u32", "u64", "bool", "opaque", "cstring", "void"}
+    supported = {"i32", "u32", "u64", "bool", "opaque", "cstring", "void", "f32", "f64"}
     for name, arguments, result in module.native_declarations:
         if (not isinstance(name, str) or not name.isascii() or not name.isidentifier()
                 or name in native or name in names or not isinstance(arguments, tuple)

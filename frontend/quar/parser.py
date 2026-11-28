@@ -1088,7 +1088,8 @@ class Parser:
     def parse_or(self):
         left = self.parse_and()
         while self.current().type == TokenType.OR:
-            operator = self.advance().value
+            self.advance()
+            operator = "or"
             right = self.parse_and()
             left = BinaryOperation(left, operator, right)
         return left
@@ -1097,7 +1098,8 @@ class Parser:
     def parse_and(self):
         left = self.parse_bitwise_or()
         while self.current().type == TokenType.AND:
-            operator = self.advance().value
+            self.advance()
+            operator = "and"
             right = self.parse_bitwise_or()
             left = BinaryOperation(left, operator, right)
         return left

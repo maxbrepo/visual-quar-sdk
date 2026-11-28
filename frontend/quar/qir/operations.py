@@ -1,8 +1,12 @@
 """Initial typed QIR operations; no implicit conversions or backend coupling."""
 from __future__ import annotations
 
+import math
+import struct
+
 from .model import QInstruction
 from .types import canonical_type, is_numeric, is_integer, pointee_type
+from ..time_intrinsics import TIME_INTRINSICS
 
 
 class QIROperationError(ValueError):
@@ -25,12 +29,18 @@ def validate_instruction(instruction: QInstruction) -> None:
     if op == "const":
         valid = (not operands and result is not None and ((is_integer(result.type) and type(instruction.immediate) is int and
                        _fits_integer(instruction.immediate, result.type.name)) or
-                      (result.type.name == "bool" and type(instruction.immediate) is bool)))
+                      (result.type.name == "bool" and type(instruction.immediate) is bool) or
+                      _valid_float_constant(result.type.name, instruction.immediate)))
     elif op == "string_const":
         valid = (not operands and result is not None and result.type.name == "string" and
                  type(instruction.immediate) is str)
     elif instruction.immediate is not None and op not in ("array_alloc", "call", "call_void", "native_call", "native_call_void"):
         valid = False
+    elif op in TIME_INTRINSICS:
+        parameters, return_type = TIME_INTRINSICS[op]
+        valid = (tuple(value.type.name for value in operands) == parameters and
+                 ((result is None) if return_type == "void" else
+                  (result is not None and result.type.name == return_type)))
     elif op == "print":
         # Observable output is a side-effecting, result-free QIR instruction.
         valid = (len(operands) == 1 and result is None and
@@ -128,3 +138,14 @@ def _fits_integer(value: int, name: str) -> bool:
     if name.startswith("u"):
         return 0 <= value < (1 << width)
     return -(1 << (width - 1)) <= value < (1 << (width - 1))
+
+
+def _valid_float_constant(kind: str, value: object) -> bool:
+    """Accept finite floating literals representable in their declared format."""
+    if kind not in ("f32", "f64") or type(value) is not float or not math.isfinite(value):
+        return False
+    try:
+        struct.pack("!f" if kind == "f32" else "!d", value)
+    except OverflowError:
+        return False
+    return True

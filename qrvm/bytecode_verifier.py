@@ -27,6 +27,7 @@ _EFFECTS = {
     OpCode.PUSH_BOOL: (0, 1), OpCode.PUSH_CHAR: (0, 1),
     OpCode.PUSH_STRING: (0, 1), OpCode.LOAD: (0, 1),
     OpCode.STORE: (1, 0), OpCode.POP: (1, 0),
+    OpCode.CHECK_INTEGER_RANGE: (1, 1),
     OpCode.ADD: (2, 1), OpCode.SUB: (2, 1),
     OpCode.MUL: (2, 1), OpCode.DIV: (2, 1),
     OpCode.MOD: (2, 1), OpCode.BIT_AND: (2, 1),
@@ -40,6 +41,8 @@ _EFFECTS = {
     OpCode.BIT_NOT: (1, 1), OpCode.PRINT: (1, 0),
     OpCode.JUMP_IF_FALSE: (1, 0), OpCode.JUMP: (0, 0),
     OpCode.HALT: (0, 0),
+    OpCode.MONOTONIC_NS: (0, 1), OpCode.MONOTONIC_SECONDS: (0, 1),
+    OpCode.SLEEP_MS: (1, 0),
 }
 
 
@@ -67,6 +70,16 @@ def _verify_body(instructions: Any, location: str) -> bool:
         elif opcode in (OpCode.LOAD, OpCode.STORE):
             if not isinstance(operand, str) or not operand:
                 raise BytecodeVerificationError(f"{where}: invalid variable name")
+        elif opcode in (OpCode.MONOTONIC_NS, OpCode.MONOTONIC_SECONDS, OpCode.SLEEP_MS):
+            if operand is not None:
+                raise BytecodeVerificationError(f"{where}: time instruction takes no immediate")
+        elif opcode == OpCode.CHECK_INTEGER_RANGE:
+            from frontend.quar.numeric_types import canonical_numeric_type, is_integer_type
+            if (not isinstance(operand, str) or
+                    not is_integer_type(operand) or
+                    canonical_numeric_type(operand) != operand):
+                raise BytecodeVerificationError(
+                    f"{where}: expected canonical integer type operand")
         elif opcode == OpCode.PUSH_INT:
             if type(operand) is not int:
                 raise BytecodeVerificationError(f"{where}: expected int operand")

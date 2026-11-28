@@ -5,12 +5,13 @@ captures, non-i32 data and early returns still fail closed.
 """
 from __future__ import annotations
 
-from ..ast_nodes import (ArrayDeclaration, ArrayAccess, ArrayAssignment, StructDefinition, ObjectDeclaration, MemberAccess, MemberAssignment, Assignment, BinaryOperation, Boolean, UnaryOperation, ConstantDeclaration,
+from ..ast_nodes import (ArrayDeclaration, ArrayAccess, ArrayAssignment, StructDefinition, ObjectDeclaration, MemberAccess, MemberAssignment, Assignment, BinaryOperation, Boolean, Double, UnaryOperation, ConstantDeclaration,
                          FunctionCall, FunctionDefinition, ExternalFunctionDeclaration, ForStatement, IfStatement, Integer, BreakStatement, ContinueStatement,
                          ReturnStatement, String, Variable, VariableDeclaration, WhileStatement)
 from .model import (QBlock, QBranch, QFunction, QInstruction, QJump,
                     QModule, QPhi, QReturn, QType, QValue, QMetadata, QSafetyMetadata)
 from .validation import validate_module
+from ..time_intrinsics import TIME_INTRINSICS
 
 
 class QIRProgramLoweringError(ValueError):
@@ -30,18 +31,19 @@ class _ScopedFunction:
 
     def __init__(self, name: str, parameters: tuple[QValue, ...],
                  signatures: dict[str, tuple[int, QType]],
-                 *, native_symbols: frozenset[str] = frozenset(), native_parameter_types: dict[str, tuple[str, ...]] | None = None, allow_inferred_declarations: bool = False, struct_types: dict[str, tuple[str, ...]] | None = None):
+                 *, native_symbols: frozenset[str] = frozenset(), native_parameter_types: dict[str, tuple[str, ...]] | None = None, ordinary_parameter_types: dict[str, tuple[str, ...]] | None = None, allow_inferred_declarations: bool = False, struct_types: dict[str, dict[str, QType]] | None = None):
         self.name = name
         self.parameters = parameters
         self.signatures = signatures
         self.native_symbols = native_symbols
         self.native_parameter_types = native_parameter_types or {}
+        self.ordinary_parameter_types = ordinary_parameter_types or {}
         self.allow_inferred_declarations = allow_inferred_declarations
         self.values: dict[str, QValue] = {p.name: p for p in parameters}
         self.constants: set[str] = set()
         self.arrays: dict[str, QValue] = {}
         self.struct_types = struct_types if struct_types is not None else {}
-        self.objects: dict[str, tuple[str, ...]] = {}
+        self.objects: dict[str, dict[str, QType]] = {}
         self.blocks: list[QBlock] = []
         self.label = "entry"
         self.instructions: list[QInstruction] = []
@@ -58,7 +60,7 @@ class _ScopedFunction:
         return QValue(f"$qir_{self.name}_{self.serial}", value_type)
 
     def emit(self, opcode: str, operands: tuple[QValue, ...] = (),
-             immediate: int | str | None = None, *, value_type: QType = _I32) -> QValue:
+             immediate: int | float | str | None = None, *, value_type: QType = _I32) -> QValue:
         """Append an operation and return its typed SSA result."""
         result = self.fresh(value_type)
         self.instructions.append(QInstruction(opcode, operands, result, immediate))
@@ -84,12 +86,20 @@ class _ScopedFunction:
 
     def expression(self, node: object, *, expected_type: str | None = None) -> QValue:
         """Lower an i32 expression or i32 comparison into SSA operations."""
+        if (isinstance(node, FunctionCall) and node.name in TIME_INTRINSICS
+                and node.name not in self.signatures):
+            if TIME_INTRINSICS[node.name][1] == "void":
+                raise QIRProgramLoweringError(f"Void function used as a value: {node.name}")
+            return self._time_call(node)
         if isinstance(node, String) and type(node.value) is str:
             if expected_type != "cstring":
                 raise QIRProgramLoweringError("String literals require a native cstring parameter")
             if "\x00" in node.value:
                 raise QIRProgramLoweringError("Native cstring cannot contain embedded NUL")
             return self.emit("string_const", immediate=node.value, value_type=QType("string"))
+        if isinstance(node, Double):
+            kind = expected_type if expected_type in ("f32", "f64") else "f64"
+            return self.emit("const", immediate=node.value, value_type=QType(kind))
         if isinstance(node, Boolean) and type(node.value) is bool:
             return self.emit("const", immediate=node.value, value_type=QType("bool"))
         if isinstance(node, UnaryOperation) and node.operator.lower() in ("not", "!"):
@@ -151,13 +161,14 @@ class _ScopedFunction:
                            ">": "gt", ">=": "ge"}
             if node.operator in arithmetic:
                 operands = (self.expression(node.left), self.expression(node.right))
-                if any(value.type != _I32 for value in operands):
-                    raise QIRProgramLoweringError("Arithmetic requires i32 operands")
-                return self.emit(arithmetic[node.operator], operands)
+                kind = operands[0].type
+                if kind not in (_I32, QType("f32"), QType("f64")) or operands[1].type != kind or (node.operator == "%" and kind != _I32):
+                    raise QIRProgramLoweringError("Arithmetic requires matching supported numeric operands")
+                return self.emit(arithmetic[node.operator], operands, value_type=kind)
             if node.operator in comparisons:
                 operands = (self.expression(node.left), self.expression(node.right))
-                if any(value.type != _I32 for value in operands):
-                    raise QIRProgramLoweringError("Comparison requires i32 operands")
+                if operands[0].type not in (_I32, QType("f32"), QType("f64")) or operands[1].type != operands[0].type:
+                    raise QIRProgramLoweringError("Comparison requires matching supported numeric operands")
                 return self.emit(comparisons[node.operator], operands,
                                  value_type=QType("bool"))
         if isinstance(node, FunctionCall) and node.name != "print":
@@ -166,14 +177,28 @@ class _ScopedFunction:
                 raise QIRProgramLoweringError(f"Unsupported function call: {node.name}")
             if len(node.arguments) != signature[0]:
                 raise QIRProgramLoweringError(f"Function argument count mismatch: {node.name}")
-            expected = self.native_parameter_types.get(node.name)
+            expected = self.native_parameter_types.get(node.name, self.ordinary_parameter_types.get(node.name))
             operands = tuple(self.expression(argument, expected_type=expected[index] if expected else None)
                              for index, argument in enumerate(node.arguments))
-            if any(value.type.name not in (("i32", "u32", "u64", "bool", "string", "opaque") if node.name in self.native_symbols else ("i32",)) for value in operands):
+            if any(value.type.name not in (("i32", "u32", "u64", "bool", "string", "opaque", "f32", "f64") if node.name in self.native_symbols else ("i32", "f32", "f64")) for value in operands):
                 raise QIRProgramLoweringError("Unsupported function argument type")
             self._validate_native_arguments(node.name, operands)
             return self.emit("native_call" if node.name in self.native_symbols else "call", operands, node.name, value_type=signature[1])
         raise QIRProgramLoweringError(f"Unsupported expression: {type(node).__name__}")
+
+    def _time_call(self, node: FunctionCall) -> QValue | None:
+        """Emit a typed, effectful intrinsic without a native ABI declaration."""
+        parameters, result = TIME_INTRINSICS[node.name]
+        if len(node.arguments) != len(parameters):
+            raise QIRProgramLoweringError(f"Function argument count mismatch: {node.name}")
+        operands = tuple(self.expression(argument, expected_type=kind)
+                         for argument, kind in zip(node.arguments, parameters))
+        if tuple(value.type.name for value in operands) != parameters:
+            raise QIRProgramLoweringError(f"Time function argument type mismatch: {node.name}")
+        if result == "void":
+            self.instructions.append(QInstruction(node.name, operands))
+            return None
+        return self.emit(node.name, operands, value_type=QType(result))
 
     def _validate_native_arguments(self, name: str, operands: tuple[QValue, ...]) -> None:
         """Reject native calls whose QIR argument types differ from their C ABI signature."""
@@ -373,9 +398,10 @@ class _ScopedFunction:
                 raise QIRProgramLoweringError(f"Unsupported structure type: {node.type_name}")
             if node.name in self.objects or node.name in self.values or len(node.arguments) != len(fields):
                 raise QIRProgramLoweringError("Duplicate object or incorrect field count")
-            values = [self.expression(argument) for argument in node.arguments]
-            if any(value.type != _I32 for value in values):
-                raise QIRProgramLoweringError("Structure fields must be i32")
+            values = [self.expression(argument, expected_type=kind.name)
+                      for argument, kind in zip(node.arguments, fields.values())]
+            if any(value.type != kind for value, kind in zip(values, fields.values())):
+                raise QIRProgramLoweringError("Structure field type mismatch")
             self.objects[node.name] = fields
             for field, value in zip(fields, values):
                 self.values[f"{node.name}.{field}"] = value
@@ -384,20 +410,21 @@ class _ScopedFunction:
             fields = self.objects.get(node.object_name)
             if fields is None or node.member_name not in fields:
                 raise QIRProgramLoweringError("Unknown structure field")
-            value = self.expression(node.value)
-            if value.type != _I32:
-                raise QIRProgramLoweringError("Structure field assignment requires i32")
+            kind = fields[node.member_name]
+            value = self.expression(node.value, expected_type=kind.name)
+            if value.type != kind:
+                raise QIRProgramLoweringError("Structure field assignment type mismatch")
             self.values[f"{node.object_name}.{node.member_name}"] = value
             return None
         if isinstance(node, (VariableDeclaration, ConstantDeclaration)):
             if node.name in self.values:
                 raise QIRProgramLoweringError(f"Duplicate declaration: {node.name}")
-            if node.var_type not in ("i32", "int", "u32", "u64", "bool", "opaque", "cstring", None):
+            if node.var_type not in ("i32", "int", "u32", "u64", "bool", "opaque", "cstring", "f32", "f64", "double", None):
                 raise QIRProgramLoweringError(f"Unsupported declaration type: {node.var_type}")
             if node.value is None:
                 raise QIRProgramLoweringError("Uninitialized declarations are not supported")
             value = self.expression(node.value, expected_type=node.var_type)
-            if value.type != (QType("bool") if node.var_type == "bool" else QType("u32") if node.var_type == "u32" else QType("u64") if node.var_type == "u64" else QType("opaque") if node.var_type == "opaque" else QType("string") if node.var_type == "cstring" else _I32):
+            if value.type != (QType("f64" if node.var_type == "double" else node.var_type) if node.var_type in ("f32", "f64", "double") else QType("bool") if node.var_type == "bool" else QType("u32") if node.var_type == "u32" else QType("u64") if node.var_type == "u64" else QType("opaque") if node.var_type == "opaque" else QType("string") if node.var_type == "cstring" else _I32):
                 raise QIRProgramLoweringError("Declaration type mismatch")
             self.values[node.name] = value
             if isinstance(node, ConstantDeclaration):
@@ -411,9 +438,13 @@ class _ScopedFunction:
             value = self.expression(node.value, expected_type=self.values[node.name].type.name if node.name in self.values else None)
             if node.name in self.values and value.type != self.values[node.name].type:
                 raise QIRProgramLoweringError("Assignment type mismatch")
-            if node.name not in self.values and value.type != _I32:
-                raise QIRProgramLoweringError("Inferred assignment requires i32")
+            if node.name not in self.values and value.type not in (_I32, QType("bool"), QType("f32"), QType("f64")):
+                raise QIRProgramLoweringError("Unsupported inferred assignment type")
             self.values[node.name] = value
+            return None
+        if (isinstance(node, FunctionCall) and node.name in TIME_INTRINSICS
+                and node.name not in self.signatures):
+            self._time_call(node)
             return None
         if isinstance(node, FunctionCall) and node.name != "print":
             signature = self.signatures.get(node.name)
@@ -421,10 +452,10 @@ class _ScopedFunction:
                 raise QIRProgramLoweringError(f"Unsupported statement call: {node.name}")
             if len(node.arguments) != signature[0]:
                 raise QIRProgramLoweringError(f"Function argument count mismatch: {node.name}")
-            expected = self.native_parameter_types.get(node.name)
+            expected = self.native_parameter_types.get(node.name, self.ordinary_parameter_types.get(node.name))
             operands = tuple(self.expression(argument, expected_type=expected[index] if expected else None)
                              for index, argument in enumerate(node.arguments))
-            if any(value.type.name not in (("i32", "u32", "u64", "bool", "string", "opaque") if node.name in self.native_symbols else ("i32",)) for value in operands):
+            if any(value.type.name not in (("i32", "u32", "u64", "bool", "string", "opaque", "f32", "f64") if node.name in self.native_symbols else ("i32", "f32", "f64")) for value in operands):
                 raise QIRProgramLoweringError("Unsupported function argument type")
             self._validate_native_arguments(node.name, operands)
             self.instructions.append(QInstruction("native_call_void" if node.name in self.native_symbols else "call_void", operands, None, node.name))
@@ -461,7 +492,7 @@ class _ScopedFunction:
                     raise QIRProgramLoweringError("Missing return value")
                 self.close(QReturn())
                 return None
-            result = self.expression(node.value)
+            result = self.expression(node.value, expected_type=self.return_type.name)
             if result.type != self.return_type:
                 raise QIRProgramLoweringError("Return type mismatch")
             self.close(QReturn(result))
@@ -475,22 +506,25 @@ def lower_ast_program(program: list, *, allow_inferred_declarations: bool = Fals
     Returns an entry function and zero or more independent i32 functions.
     Unsupported features fail closed rather than using the legacy compiler.
     """
-    struct_types: dict[str, tuple[str, ...]] = {}
+    struct_types: dict[str, dict[str, QType]] = {}
     for statement in program:
         if isinstance(statement, StructDefinition):
             names = tuple(field.name for field in statement.fields)
             if (statement.name in struct_types or not names or
                     len(set(names)) != len(names) or
-                    any(not _i32_type(field.field_type) for field in statement.fields)):
-                raise QIRProgramLoweringError("Unsupported or duplicate i32 structure definition")
-            struct_types[statement.name] = names
+                    any(field.field_type not in ("i32", "int", "f32", "f64", "double") for field in statement.fields)):
+                raise QIRProgramLoweringError("Unsupported or duplicate structure definition")
+            struct_types[statement.name] = {
+                field.name: QType({"int": "i32", "double": "f64"}.get(field.field_type, field.field_type))
+                for field in statement.fields
+            }
     definitions: dict[str, FunctionDefinition] = {}
     for statement in program:
         if isinstance(statement, FunctionDefinition):
             if statement.name in definitions or statement.name == "__qir_entry":
                 raise QIRProgramLoweringError(f"Duplicate or reserved function: {statement.name}")
-            if statement.return_type not in ("i32", "int", "bool", "void") or any(
-                not _i32_type(p.var_type) or p.default_value is not None or
+            if statement.return_type not in ("i32", "int", "bool", "void", "f32", "f64", "double") or any(
+                p.var_type not in ("i32", "int", "f32", "f64", "double") or p.default_value is not None or
                 p.is_variadic or p.callback_signature is not None
                 for p in statement.parameters
             ):
@@ -503,24 +537,25 @@ def lower_ast_program(program: list, *, allow_inferred_declarations: bool = Fals
     for statement in program:
         if isinstance(statement, ExternalFunctionDeclaration):
             if (statement.abi != "C" or statement.output_struct is not None
-                    or statement.return_type not in ("i32", "u32", "u64", "bool", "opaque", "cstring", "void")
-                    or any(parameter.var_type not in ("i32", "u32", "u64", "bool", "opaque", "cstring") for parameter in statement.parameters)
+                    or statement.return_type not in ("i32", "u32", "u64", "bool", "opaque", "cstring", "void", "f32", "f64")
+                    or any(parameter.var_type not in ("i32", "u32", "u64", "bool", "opaque", "cstring", "f32", "f64") for parameter in statement.parameters)
                     or statement.name in definitions or statement.name in native_declarations
                     or statement.name == "__qir_entry"):
                 raise QIRProgramLoweringError("Unsupported or conflicting native declaration")
             native_declarations[statement.name] = (
                 tuple(parameter.var_type for parameter in statement.parameters), statement.return_type)
 
-    signatures = {name: (len(definition.parameters), QType("bool") if definition.return_type == "bool" else QType("void") if definition.return_type == "void" else _I32)
+    signatures = {name: (len(definition.parameters), QType({"int": "i32", "double": "f64"}.get(definition.return_type, definition.return_type)))
                   for name, definition in definitions.items()}
     signatures.update({name: (len(arguments), QType("string" if result == "cstring" else result))
                        for name, (arguments, result) in native_declarations.items()})
     native_symbols = frozenset(native_declarations)
+    ordinary_parameter_types = {name: tuple({"int": "i32", "double": "f64"}.get(p.var_type, p.var_type) for p in definition.parameters) for name, definition in definitions.items()}
     functions: list[QFunction] = []
     for definition in definitions.values():
-        params = tuple(QValue(parameter.name, _I32) for parameter in definition.parameters)
+        params = tuple(QValue(parameter.name, QType(kind)) for parameter, kind in zip(definition.parameters, ordinary_parameter_types[definition.name]))
         builder = _ScopedFunction(definition.name, params, signatures, native_symbols=native_symbols, native_parameter_types={name: args for name, (args, _) in native_declarations.items()},
-                                  allow_inferred_declarations=allow_inferred_declarations, struct_types=struct_types)
+                                  ordinary_parameter_types=ordinary_parameter_types, allow_inferred_declarations=allow_inferred_declarations, struct_types=struct_types)
         builder.return_type = signatures[definition.name][1]
         for statement in definition.body:
             if builder.terminated:
@@ -534,7 +569,7 @@ def lower_ast_program(program: list, *, allow_inferred_declarations: bool = Fals
         functions.append(QFunction(definition.name, signatures[definition.name][1], params, tuple(builder.blocks)))
 
     entry = _ScopedFunction("entry", (), signatures, native_symbols=native_symbols, native_parameter_types={name: args for name, (args, _) in native_declarations.items()},
-                            allow_inferred_declarations=allow_inferred_declarations, struct_types=struct_types)
+                            ordinary_parameter_types=ordinary_parameter_types, allow_inferred_declarations=allow_inferred_declarations, struct_types=struct_types)
     for statement in program:
         if not isinstance(statement, (FunctionDefinition, StructDefinition, ExternalFunctionDeclaration)):
             if isinstance(statement, ReturnStatement):

@@ -10,6 +10,7 @@ class OpCode(Enum):
 
     LOAD = auto()
     STORE = auto()
+    CHECK_INTEGER_RANGE = auto()
     OPTIONAL_SOME = auto()
     OPTIONAL_NONE = auto()
     OPTIONAL_IS_PRESENT = auto()
@@ -76,3 +77,8 @@ class OpCode(Enum):
     RETURN = auto()
 
     HALT = auto()
+
+    # Append new instructions to preserve the values of existing opcodes.
+    MONOTONIC_NS = auto()
+    MONOTONIC_SECONDS = auto()
+    SLEEP_MS = auto()

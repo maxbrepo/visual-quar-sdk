@@ -1,6 +1,6 @@
-# Quar SDK Schematics
+# Visual Quar SDK Schematics
 
-These diagrams describe the 0.0.4 experimental development architecture. Quar Edit is the reference client, but reusable language services belong to the SDK rather than to a mandatory editor.
+These diagrams describe the 0.0.6-dev experimental development architecture. Quar Edit is the reference client, but reusable language services belong to the SDK rather than to a mandatory editor.
 
 ## 1. Visual Quar Execution and Compilation
 
@@ -153,7 +153,7 @@ QEdit keeps the authoritative working source separate from the display projectio
 
 ```text
                  +----------------------+
-                 |      Quar SDK        |
+                 |      Visual Quar SDK        |
                  | Language Services    |
                  +----------+-----------+
                             |
@@ -168,11 +168,11 @@ QEdit keeps the authoritative working source separate from the display projectio
 
 The SDK architecture intentionally avoids making Visual Quar dependent on one editor.
 
-## 6. Quar SDK
+## 6. Visual Quar SDK
 
 ```text
 +--------------------------------------------------+
-|                    Quar SDK                      |
+|                    Visual Quar SDK                      |
 +------------------------+-------------------------+
                          |
    +---------------------+---------------------+
@@ -191,3 +191,89 @@ The SDK architecture intentionally avoids making Visual Quar dependent on one ed
                 | Flow               |
                 +--------------------+
 ```
+
+## 7. QIR Migration and Execution Paths
+
+```text
+Visual Quar source (typed / inferred / mixed)
+                 |
+          Frontend + semantics
+                 |
+        +--------+---------+
+        |                  |
+   Legacy IR paths     QIR lowering
+        |                  |
+        |           QIR validation / SSA
+        |                  |
+        |          QIR program backend
+        |                  |
+        +-----> QRVM bytecode + verifier
+                           |
+                        QRVM
+
+Separate native path: frontend / IR or supported QIR
+                      -> C emission -> C compiler
+```
+
+QIR is the convergence target, not a claim that all profiles or native paths already share complete coverage. Legacy paths remain present. See `frontend/quar/qir/`, `qrvm/qir_program_backend.py`, `qrvm/bytecode_verifier.py` and `backend/c/`.
+
+## 8. QIR Numeric and Control-Flow Contracts
+
+```text
+Semantic types -> QIR typed values and operations
+                        |
+           Blocks / branches / phi edges
+                        |
+            Validation and cast checks
+                        |
+           QRVM instructions + call frames
+                        |
+           Runtime arithmetic / range checks
+```
+
+The development tree includes regression cases for integer and floating-point operations, checked casts, calls, recursion, branches and phi edges. Coverage is operation-specific.
+
+## 9. Native ABI / FFI and External QGF
+
+```text
+Visual Quar native declarations / calls
+                   |
+          QIR / QRVM call path
+                   |
+       Native signatures and layouts
+                   |
+         NativeLibrary (ctypes)
+                   |
+      External C shared libraries
+          |                   |
+     Test fixtures          SDL3
+                              |
+                      External QGF use
+```
+
+The Python bootstrap uses `qrvm/native_ffi.py`, native layout modules and SDL3 binding helpers under `bindings/`. Floating-point and struct cases have dedicated tests. QGF is external; the generic FFI layer is not an SDL3-specific runtime. Native backend parity is not implied.
+
+## 10. Standard Time Intrinsics
+
+```text
+monotonic_ns / monotonic_seconds / sleep_ms
+                    |
+       Canonical intrinsic signatures
+                    |
+       Semantic analysis -> QIR operations
+                    |
+          QRVM bytecode and runtime
+```
+
+The signature registry is `frontend/quar/time_intrinsics.py`. These names are builtins only when no source/native function declares them. Native C support is not established by this diagram.
+
+## 11. Kart and Memory Safety Foundations
+
+```text
+Kart local package tooling -> module-loading workflow
+
+Source / AST -> ownership and borrow analysis
+             -> diagnostics / runtime safety checks
+```
+
+Kart and memory-safety infrastructure are experimental foundations. Complete package resolution, lifetime guarantees and native parity are not claimed.
